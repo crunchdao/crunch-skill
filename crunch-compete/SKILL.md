@@ -88,7 +88,7 @@ crunch submission checkout <number> [files...]
 # cloud runs
 crunch runtime list --submission <number>
 crunch run create --submission <number> --runtime <runtime> [--force-first-train true] [--train-frequency N]
-crunch run wait <run-id> [--timeout <seconds>]   # exit code: 0 succeeded, 3 failed, 4 timed out, 5 terminated, 1 error
+crunch run wait <run-id> [--until scored] [--timeout <seconds>]   # exit code: 0 succeeded, 3 failed, 4 timed out, 5 terminated, 1 error
 crunch run show <run-id>                         # status, error, score
 crunch run logs <run-id> [--tail N] [--follow] [--debug]
 crunch run traces <run-id>                       # time, cpu and ram of each step, against the run's limits
@@ -352,7 +352,7 @@ speculatively. Keep running on CPU meanwhile.
 
 ```
 crunch run create --submission <number> --runtime <runtime-name>
-crunch run wait <run-id> > run-<run-id>.log 2>&1 &   # in the background, then keep working
+crunch run wait <run-id> --until scored > run-<run-id>.log 2>&1 &   # in the background, then keep working
 crunch run show <run-id>
 crunch run logs <run-id> [--tail N] [--follow] [--debug]
 crunch run traces <run-id>
@@ -369,6 +369,13 @@ crunch run terminate <run-id>
   in the background and tell you when it ends, use that; otherwise start it
   as above, go back to your next experiment, and look at the log (or
   `crunch run show`) between two steps of that work.
+- **`--until scored` also waits for the score**, then prints it: the run
+  ending is not enough, its prediction is checked and scored after. Exit
+  code 3 then also means the prediction is invalid or could not be scored,
+  and 4 that it is still being scored. Some competitions only score once
+  their data is resolved, later: the wait then stops after the check, says
+  the prediction `will be scored later`, and exits 0 without a score -- don't
+  poll for it, the score comes once the competition resolves the data.
 - **One run at a time** (`crunch quota` shows whether one is running). Get
   the next variant ready meanwhile, so it can start as soon as the run ends.
 - `--runtime` is required; `--submission` defaults to the latest.
@@ -381,8 +388,9 @@ crunch run terminate <run-id>
   (RAM, time, versions). The score should match the locally-trained run.
 - Develop the next variant in a separate entrypoint file, never one that a
   running local test or a pending push is using.
-- **The score can lag completion** (prediction status `checking`): re-read
-  `run show` a minute later. Don't poll harder than the default.
+- **The score can lag completion** (prediction status `checking`): a wait
+  with `--until scored` covers it, otherwise re-read `run show` a minute
+  later. Don't poll harder than the default.
 - Once scored, put the score in the submission's note
   (`crunch submission update <number> --note "..."`) and in your log.
 - `logs --debug` shows pip install failures (hidden by default).
