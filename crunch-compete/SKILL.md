@@ -30,7 +30,7 @@ Same platform, same CLI, almost nothing else in common.
 - Docs: https://docs.crunchdao.com/
 - Glossary (Submission, Run, Crunch, phases): https://docs.crunchdao.com/other/glossary
 
-**Prerequisites:** Python 3.9+, `pip install crunch-cli --upgrade`, and a
+**Prerequisites:** Python 3.10+, `pip install crunch-cli --upgrade`, and a
 setup token from the competition's page on the Hub -- always ask the user.
 
 ## Do this first: the setup token expires in 3 minutes
@@ -58,7 +58,8 @@ Some competitions require extra packages (listed in their docs). Check the
 
 ## Commands
 
-The commands of the usual flow. This file can be outdated: when a command
+The commands of the usual flow, as of crunch-cli 14.2.1 (`crunch --version`).
+This file can be outdated: when a command
 rejects a flag or behaves differently from what is written here, trust
 `crunch <command> --help`, and read the tips printed after most commands.
 
@@ -67,7 +68,7 @@ rejects a flag or behaves differently from what is written here, trust
 crunch setup <competition> <project> [directory] --token <token>   # once, right away (token expires)
 crunch status                                    # competition metadata, dates, docs links
 crunch quota                                     # submissions, compute, whether a run is active
-crunch download [--force]                        # (re)download the data
+crunch download [--force] [--skip-space-check]   # (re)download the data
 
 # starter code and libraries
 crunch quickstarter list | show <name> | apply <name> [--overwrite]
@@ -79,7 +80,8 @@ crunch whitelist validate [requirements.txt]
 crunch test [--main-file <file>] [--model-directory <directory>] [--prediction-directory <directory>] [--no-force-first-train] [--no-determinism-check]
 
 # submissions
-crunch push -m "<message>" [--main-file <file>] [--model-directory <directory>] [-x <pattern>] [--no-pip-freeze] [--dry]
+crunch push -m "<message>" [--main-file <file>] [--model-directory <directory>] [-x <pattern>] [--no-pip-freeze] [--dry] [--verbose]
+crunch push-prediction -m "<message>" [directory] [--dry] [--verbose]   # prediction files instead of code, if accepted
 crunch submission list [--limit N] [--all] [--original]
 crunch submission show <number>
 crunch submission update <number> --note "<text>"   # shown instead of the message
@@ -96,7 +98,7 @@ crunch run list [--limit N] [--all]              # with the score of each run
 crunch run terminate <run-id>
 
 # standing and selection
-crunch leaderboard [--top N] [--around N] [--all]   # your rank, or the other positions
+crunch leaderboard [--top N] [--around N] [--all]   # your rank, best and last scores, or the other positions
 crunch run select <run-id>
 ```
 
@@ -130,6 +132,15 @@ crunch setup <competition-slug> <project-name> [directory] --token <token>
 
 - Data lands in `data/`. The **latest pushed submission is restored** -- it may
   be an old experiment; check `crunch submission list` before building on it.
+  If it only contains predictions, nothing is restored: get your code back
+  with `crunch submission checkout <number>`.
+- The free disk space is checked before the data is downloaded. When there is
+  `Not enough space to download the data`, nothing is downloaded, but `setup`
+  still finishes and prints `Success!`: the workspace and its token are fine,
+  only the data is missing. Free some space, then run `crunch download` (not
+  `setup` again), which stops with the same message while space is missing.
+  The needed size is an estimate: `crunch download --skip-space-check` ignores
+  it.
 - A brand-new project has no code (only `data/`, `resources/`, `.crunchdao/`).
   Check before assuming any file exists.
 
@@ -155,6 +166,11 @@ crunch convert <notebook>.ipynb main.py --requirements
 `convert` is silent -- check the output files exist. `--requirements` writes a
 frozen `requirements.txt` and the original `requirements.original.txt`; fall
 back to the latter if the frozen one fails to install in the cloud.
+
+When your code imports a library that is not in `requirements.txt`,
+`crunch test` ends with `missing requirement: ...` (add it) or `forbidden
+library: ...` (not whitelisted): fix these before pushing, the cloud run
+would likely fail.
 
 **Read every markdown cell of the quickstarter before writing code**: it is
 the most authoritative spec (shapes, signatures, metric, constraints, often
@@ -260,6 +276,10 @@ crunch test --main-file <file> --model-directory <directory>   # a variant, with
 
 - **Determinism**: a re-run on part of the data must match within a tiny
   tolerance, or the submission is ineligible for prizes. Seed everything.
+  Where this check is enabled, `crunch run show` and `run wait` say `not
+  deterministic` when a cloud run failed it: the run still gets a score, but
+  fix it before selecting it. Saying nothing is not a proof: the competition
+  may not check it.
 - **One-pass data**: iterables readable only once in the cloud (re-readable
   locally); step *t* must be answered before *t+1* arrives.
 - **Time budget**: per-call overhead kills. ~300µs per call is fine on 10k
@@ -312,6 +332,17 @@ the submission needs to run and to be reproduced. The submission and its
 resources directory have size limits (`crunch quota`), and `push --dry` shows
 what would be sent.
 
+`push` prints how many files your `.gitignore` leaves out (`2 model files
+ignored by your .gitignore`). **The `.gitignore` also applies to the model
+directory**: a `resources/` or `*.pkl` line pushes the submission without its
+model, and the cloud then trains it again. Check that count when you push a
+trained model.
+
+**The files are checked before the upload** with the competition's own rules,
+also with `--dry`: `submission: <reason>` followed by `Aborted!` means nothing
+was sent. Fix the reason and push again; `--verbose` shows each step of the
+check.
+
 To leave files out of **one push only**, `-x <pattern>` (`--exclude`,
 repeatable) takes the same patterns as `.gitignore`, like `git ls-files -x`,
 read as if written in a `.gitignore` of the current directory. Typically the
@@ -319,6 +350,25 @@ other model directories, when `--model-directory` points at one variant:
 `crunch push -m "..." --model-directory resources_v7 -x resources/ -x 'resources_old*/'`.
 
 For a **live-deployed** competition, this is the last CLI step.
+
+**Predictions instead of code.** Some competitions also accept prediction files
+made on your machine:
+
+```
+crunch push-prediction -m "<message>"               # every file of prediction/
+crunch push-prediction -m "<message>" <directory>   # or of another directory
+```
+
+- Use it only if the competition's docs say so; the others answer `Prediction
+  submission are not allowed for this competition.`
+- Every file of the directory is sent, even when your project's `.gitignore`
+  ignores it (only a `.gitignore` inside the directory counts). Keep only the
+  expected files in it, with the names and format of the docs.
+- **Don't create a run**: the platform starts it by itself and the command
+  prints its link. Find its id with `crunch run list`, then wait for the score
+  as for any run.
+- Such a submission contains no code. Push the code that made it as well, or
+  keep it in version control: the submission can't give it back.
 
 **Push all code needed to reproduce the submission**, including what didn't
 make the final cut if it produced an artifact. Artifacts without the code that
@@ -376,6 +426,10 @@ crunch run terminate <run-id>
   their data is resolved, later: the wait then stops after the check, says
   the prediction `will be scored later`, and exits 0 without a score -- don't
   poll for it, the score comes once the competition resolves the data.
+- **A run that has not started is not stuck.** `queued` means it waits for a
+  free slot, `pending` that the platform looks for a machine or starts it;
+  `crunch run logs` says when no machine was available. Don't terminate it to
+  create another one: you would only wait again.
 - **One run at a time** (`crunch quota` shows whether one is running). Get
   the next variant ready meanwhile, so it can start as soon as the run ends.
 - `--runtime` is required; `--submission` defaults to the latest.
@@ -417,13 +471,17 @@ crunch run select <run-id>
 ```
 
 `quota`: size caps, submissions per day (**reset at midnight UTC**), compute
-hours, and whether a run is active (**only one at a time**). The leaderboard
+hours, and whether a run is active (**only one at a time**). Some competitions
+also limit the **successful submissions per week**: only the submissions with a
+successful run count, and `quota` shows how many are left and until when. Where
+it exists, spend them on your best candidates. The leaderboard
 lags and may be unavailable; `run show` is the reliable way to read a score.
 
 **The leaderboard ranks your best run, not your selected one.** During the
 competition it shows the best score among your runs; your selection is what
 gets scored out of sample at the end. So the leaderboard can show a run you
-did not select.
+did not select. `crunch leaderboard` prints both scores: `best` gives your
+rank, `last` is your latest scored run.
 
 **Selection decides the user's result -- it is their call.** Don't leave it to
 the automatic fallback: when nothing is selected, the *latest* successful run
@@ -466,8 +524,10 @@ around them; they print after a `---` line):
 Errors to fix yourself: `Forbidden packages` (change or request the library),
 `Submission is too big` / `The resources directory is too big` (clean the
 tree), `Competition specific checks did not pass` (read the reason),
-`The main file ... is missing` / `is invalid`, and `Daily submission limit
-exceeded` (wait for midnight UTC, keep working locally).
+`The main file ... is missing` / `is invalid`, `submission: <reason>` (the check
+before the upload), `Daily submission limit exceeded` (wait for midnight UTC,
+keep working locally), and `Weekly limit of successful submissions reached.`
+(same, until the time it prints).
 
 **State your confidence**: when reporting a bug, leak, exploit or a too-good
 score, say what you verified, what you inferred, and from which source. Report
