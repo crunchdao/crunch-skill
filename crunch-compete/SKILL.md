@@ -42,7 +42,7 @@ The commands of the usual flow, as of crunch-cli 14.2.1 (`crunch --version`). Th
 # workspace
 crunch setup <competition> <project> [directory] --token <token>   # once, right away (token expires)
 crunch status                                    # competition metadata, dates, docs links
-crunch quota                                     # submissions, compute, whether a run is active
+crunch quota                                     # submissions, compute, runs in progress
 crunch download [--force] [--skip-space-check]   # (re)download the data
 
 # starter code and libraries
@@ -105,7 +105,7 @@ crunch setup <competition-slug> <project-name> [directory] --token <token>
 
 ```
 crunch status   # competition metadata, dates, docs links
-crunch quota    # submission + compute budget + whether a run is active
+crunch quota    # submission + compute budget + runs in progress
 ```
 
 ### 2. Read the competition overview
@@ -238,7 +238,7 @@ crunch run terminate <run-id>
 - **Wait in the background, never in the foreground.** `run wait` checks the run every 10 seconds and returns when it ends (exit code 0 succeeded, 3 failed, 4 timed out, 5 terminated; 1 means `run wait` itself hit an error, the run may still be going). Agent harnesses kill a foreground command after a couple of minutes, so a foreground `run wait` gets cut off, and polling with `sleep` wastes the time. If your harness can run a command in the background and tell you when it ends, use that; otherwise start it as above, go back to your next experiment, and look at the log (or `crunch run show`) between two steps of that work.
 - **`--until scored` also waits for the score**, then prints it: the run ending is not enough, its prediction is checked and scored after. Exit code 3 then also means the prediction is invalid or could not be scored, and 4 that it is still being scored. Some competitions only score once their data is resolved, later: the wait then stops after the check, says the prediction `will be scored later`, and exits 0 without a score -- don't poll for it, the score comes once the competition resolves the data.
 - **A run that has not started is not stuck.** `queued` means it waits for a free slot, `pending` that the platform looks for a machine or starts it; `crunch run logs` says when no machine was available. Don't terminate it to create another one: you would only wait again.
-- **One run at a time** (`crunch quota` shows whether one is running). Get the next variant ready meanwhile, so it can start as soon as the run ends.
+- **Runs in progress are limited**: one at a time on most competitions, a few on some. `crunch quota` shows how many are running and how many more can start. Get the next variant ready meanwhile, so it can start as soon as a run ends.
 - `--runtime` is required; `--submission` defaults to the latest.
 - `--train-frequency` / `--force-first-train` are **not accepted by every competition** (check `run create --help` and the docs; unsupported ones error out). Where supported they **default to not training** -- pass them to retrain. Training is forced anyway if the model directory is empty.
 - Where there is a training step, once per promising line of work run with `--force-first-train true`: it proves the model reproduces in the cloud (RAM, time, versions). The score should match the locally-trained run.
@@ -247,7 +247,7 @@ crunch run terminate <run-id>
 - Once scored, put the score in the submission's note (`crunch submission update <number> --note "..."`) and in your log.
 - `logs --debug` shows pip install failures (hidden by default).
 - **`run traces` shows where a run spent its time and resources**: each step (train, infer, ...) with its duration, average cpu and peak ram against the runtime's limit, then the usage over the whole run. Use it, also while the run is going, to find the slow step, to check how close ram got to the limit before scaling the model up, and to ground a runtime request.
-- **Failed runs still cost quota**: ~5% of duration for timeouts and terminations, ~30% for crashes; setup time is free; a run's timeout is your remaining quota + ~30 min.
+- **Failed runs still cost quota**: ~5% of duration for timeouts and terminations, ~30% for crashes; setup time is free; a run's timeout is your remaining quota + ~30 min, but never more than the competition's maximum run duration. A run in progress reserves its whole timeout from the quota until it ends, then only what it used counts: `crunch quota` shows it as `reserved`.
 - **Scoring code is open-source** (`competitions/<slug>/scoring/` in https://github.com/crunchdao/competitions; interface: `documentation/organizer/test.md`). Read the **actual source**, not a web-fetch summary -- summaries drop the details conclusions depend on.
 
 ### 10. Check standing, then select
@@ -259,7 +259,7 @@ crunch quota
 crunch run select <run-id>
 ```
 
-`quota`: size caps, submissions per day (**reset at midnight UTC**), compute hours, and whether a run is active (**only one at a time**). Some competitions also limit the **successful submissions per week**: only the submissions with a successful run count, and `quota` shows how many are left and until when. Where it exists, spend them on your best candidates. The leaderboard lags and may be unavailable; `run show` is the reliable way to read a score.
+`quota`: size caps, submissions per day (**reset at midnight UTC**), compute hours (with the time `reserved` by the runs in progress), and the runs in progress out of the maximum (**one at a time on most competitions**). Some competitions also limit the **successful submissions per week**: only the submissions with a successful run count, and `quota` shows how many are left and until when. Where it exists, spend them on your best candidates. The leaderboard lags and may be unavailable; `run show` is the reliable way to read a score.
 
 **The leaderboard ranks your best run, not your selected one.** During the competition it shows the best score among your runs; your selection is what gets scored out of sample at the end. So the leaderboard can show a run you did not select. `crunch leaderboard` prints both scores: `best` gives your rank, `last` is your latest scored run.
 
@@ -280,7 +280,7 @@ API errors that mean **stop and report** (don't retry in a loop, don't work arou
 - `You cannot participate in the competition yet` -- an account issue (verification, restriction, rules or terms not accepted, country): only the user can fix it.
 - `This action cannot be done during the ... phase.` -- the phase does not allow it.
 
-Errors to fix yourself: `Forbidden packages` (change or request the library), `Submission is too big` / `The resources directory is too big` (clean the tree), `Competition specific checks did not pass` (read the reason), `The main file ... is missing` / `is invalid`, `submission: <reason>` (the check before the upload), `Daily submission limit exceeded` (wait for midnight UTC, keep working locally), and `Weekly limit of successful submissions reached.` (same, until the time it prints).
+Errors to fix yourself: `Forbidden packages` (change or request the library), `Submission is too big` / `The resources directory is too big` (clean the tree), `Competition specific checks did not pass` (read the reason), `The main file ... is missing` / `is invalid`, `submission: <reason>` (the check before the upload), `Daily submission limit exceeded` (wait for midnight UTC, keep working locally), `Weekly limit of successful submissions reached.` (same, until the time it prints), and `project already running` / `maximum running run count reached` (wait for a run to end, keep working locally).
 
 **State your confidence**: when reporting a bug, leak, exploit or a too-good score, say what you verified, what you inferred, and from which source. Report a suspected leak or exploit; never use it.
 
